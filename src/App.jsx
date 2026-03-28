@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { loadTasks, saveTasks, updateTask, updateSubtask, getTodayTasks } from './store/task-store.js';
+import { loadTasks, saveTask, updateTaskField, updateSubtaskField, deleteTask as deleteTaskDb, getTodayTasks } from './store/task-store.js';
 import { reflect } from './ai/engine.js';
 import useStreak, { updateStreak } from './hooks/useStreak.js';
+import useAuth from './hooks/useAuth.js';
 import Sidebar from './components/Sidebar.jsx';
 import DailyView from './components/DailyView.jsx';
 import DumpModal from './components/DumpModal.jsx';
@@ -11,36 +12,63 @@ import AllTasksView from './components/AllTasksView.jsx';
 import HabitsView from './components/HabitsView.jsx';
 import QuickCaptureView from './components/QuickCaptureView.jsx';
 import Celebration from './components/Celebration.jsx';
-import { seedIfEmpty } from './store/seed-demo.js';
-
-// Seed demo data on first visit
-seedIfEmpty();
+import AuthPage from './components/AuthPage.jsx';
+import OnboardingFlow from './components/OnboardingFlow.jsx';
 
 export default function App() {
-  const [tasks, setTasks] = useState(() => loadTasks());
+  const auth = useAuth();
+  const { user, profile, loading: authLoading } = auth;
+
+  // Show loading
+  if (authLoading) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-spinner" />
+      </div>
+    );
+  }
+
+  // Show auth page
+  if (!user) {
+    return <AuthPage onAuth={auth} />;
+  }
+
+  // Show onboarding
+  if (!profile?.onboarded) {
+    return <OnboardingFlow user={user} onComplete={() => auth.refreshProfile()} />;
+  }
+
+  // Main app
+  return <MainApp user={user} profile={profile} onSignOut={auth.signOut} />;
+}
+
+function MainApp({ user, profile, onSignOut }) {
+  const [tasks, setTasks] = useState([]);
+  const [tasksLoading, setTasksLoading] = useState(true);
   const [activeView, setActiveView] = useState('dashboard');
   const [showDump, setShowDump] = useState(false);
   const [showFocus, setShowFocus] = useState(false);
   const [focusInitialTask, setFocusInitialTask] = useState(null);
   const [celebration, setCelebration] = useState(null);
   const [searchFilter, setSearchFilter] = useState('');
-  const streak = useStreak(tasks);
+  const streak = useStreak(user.id, tasks);
 
-  // Trigger reflector to update metrics after task completion
+  // Load tasks from Supabase
+  useEffect(() => {
+    loadTasks(user.id).then(t => {
+      setTasks(t);
+      setTasksLoading(false);
+    });
+  }, [user.id]);
+
   const triggerReflect = useCallback((allTasks) => {
     const completed = allTasks.filter(t => t.status === 'done' && t.completedAt);
     const skipped = allTasks.filter(t => t.status === 'skipped');
     if (completed.length === 0 && skipped.length === 0) return;
-    console.log(`%c[Reflect] Triggering with ${completed.length} completed, ${skipped.length} skipped`, 'color: #fbbf24; font-weight: bold');
     reflect(completed, skipped).catch(err => {
       console.error('[Reflect] Failed:', err);
     });
   }, []);
-
-  // Persist tasks whenever they change
-  useEffect(() => {
-    if (tasks.length > 0) saveTasks(tasks);
-  }, [tasks]);
 
   const handleToggleTask = useCallback((taskId) => {
     setTasks(prev => {
@@ -51,23 +79,24 @@ export default function App() {
           if (wasJustCompleted) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
-            updateStreak();
+            updateStreak(user.id);
           }
-          return {
+          const newTask = {
             ...t,
             status: newStatus,
             completedAt: wasJustCompleted ? new Date().toISOString() : null,
           };
+          updateTaskField(taskId, { status: newStatus, completedAt: newTask.completedAt });
+          return newTask;
         }
         return t;
       });
-      saveTasks(updated);
       if (updated.find(t => t.id === taskId)?.status === 'done') {
         triggerReflect(updated);
       }
       return updated;
     });
-  }, [triggerReflect]);
+  }, [user.id, triggerReflect]);
 
   const handleToggleSubtask = useCallback((taskId, subtaskId) => {
     setTasks(prev => {
@@ -75,7 +104,9 @@ export default function App() {
         if (t.id === taskId) {
           const newSubtasks = t.subtasks.map(s => {
             if (s.id === subtaskId) {
-              return { ...s, status: s.status === 'done' ? 'pending' : 'done' };
+              const newStatus = s.status === 'done' ? 'pending' : 'done';
+              updateSubtaskField(subtaskId, { status: newStatus });
+              return { ...s, status: newStatus };
             }
             return s;
           });
@@ -83,75 +114,76 @@ export default function App() {
           if (justCompleted) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
-            updateStreak();
+            updateStreak(user.id);
           }
           const allDone = newSubtasks.every(s => s.status === 'done');
-          return {
+          const newTask = {
             ...t,
             subtasks: newSubtasks,
             status: allDone ? 'done' : 'pending',
             completedAt: allDone ? new Date().toISOString() : null,
           };
+          if (allDone) {
+            updateTaskField(taskId, { status: 'done', completedAt: newTask.completedAt });
+          }
+          return newTask;
         }
         return t;
       });
-      saveTasks(updated);
       const toggledSub = updated.find(t => t.id === taskId)?.subtasks?.find(s => s.id === subtaskId);
       if (toggledSub?.status === 'done') {
         triggerReflect(updated);
       }
       return updated;
     });
-  }, [triggerReflect]);
+  }, [user.id, triggerReflect]);
 
-  const handleNewTasks = useCallback((newTasks) => {
-    setTasks(prev => {
-      const merged = [...prev, ...newTasks];
-      saveTasks(merged);
-      return merged;
-    });
+  const handleNewTasks = useCallback(async (newTasks) => {
+    // Save each new task to Supabase
+    for (const task of newTasks) {
+      await saveTask(task, user.id);
+    }
+    setTasks(prev => [...prev, ...newTasks]);
     setShowDump(false);
-  }, []);
+  }, [user.id]);
 
   const handleStartFrogFocus = useCallback((initialTask) => {
     setFocusInitialTask(initialTask);
     setShowFocus(true);
   }, []);
 
-  const handleDeleteTask = useCallback((taskId) => {
-    setTasks(prev => {
-      const updated = prev.filter(t => t.id !== taskId);
-      saveTasks(updated);
-      return updated;
-    });
+  const handleDeleteTask = useCallback(async (taskId) => {
+    await deleteTaskDb(taskId);
+    setTasks(prev => prev.filter(t => t.id !== taskId));
   }, []);
 
-  const handleEditTask = useCallback((taskId, updates) => {
-    setTasks(prev => {
-      const updated = prev.map(t => t.id === taskId ? { ...t, ...updates } : t);
-      saveTasks(updated);
-      return updated;
-    });
+  const handleEditTask = useCallback(async (taskId, updates) => {
+    await updateTaskField(taskId, updates);
+    setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...updates } : t));
   }, []);
 
-  const handleSkipTask = useCallback((taskId) => {
+  const handleSkipTask = useCallback(async (taskId) => {
     const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
     setTasks(prev => {
       const updated = prev.map(t => {
         if (t.id === taskId) {
           const newTask = { ...t, status: 'skipped' };
           if (t.subtasks?.length > 0) {
-            newTask.subtasks = t.subtasks.map(s =>
-              s.status !== 'done' ? { ...s, scheduledDate: tomorrow } : s
-            );
+            newTask.subtasks = t.subtasks.map(s => {
+              if (s.status !== 'done') {
+                updateSubtaskField(s.id, { scheduledDate: tomorrow });
+                return { ...s, scheduledDate: tomorrow };
+              }
+              return s;
+            });
           } else {
+            updateTaskField(taskId, { scheduledDate: tomorrow, status: 'skipped' });
             newTask.scheduledDate = tomorrow;
           }
           return newTask;
         }
         return t;
       });
-      saveTasks(updated);
       triggerReflect(updated);
       return updated;
     });
@@ -160,7 +192,6 @@ export default function App() {
   const todayTasks = getTodayTasks(tasks);
   const today = new Date().toISOString().split('T')[0];
 
-  // Count today's subtasks for the progress ring
   let completedToday = 0;
   let totalToday = 0;
   for (const t of todayTasks) {
@@ -172,6 +203,14 @@ export default function App() {
       totalToday += 1;
       if (t.status === 'done') completedToday += 1;
     }
+  }
+
+  if (tasksLoading) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-spinner" />
+      </div>
+    );
   }
 
   return (
@@ -241,24 +280,23 @@ export default function App() {
             <QuickCaptureView
               existingTasks={tasks}
               onTasksCreated={handleNewTasks}
+              userId={user.id}
             />
           )}
           {activeView === 'habits' && (
-            <HabitsView />
+            <HabitsView userId={user.id} />
           )}
           {activeView === 'settings' && (
-            <MemoryPanel allTasks={tasks} streak={streak} />
+            <MemoryPanel allTasks={tasks} streak={streak} profile={profile} onSignOut={onSignOut} />
           )}
           </div>
         </div>
       </div>
 
-      {/* Floating dump button */}
       <button className={`fab ${todayTasks.length === 0 ? 'pulse' : ''}`} onClick={() => setShowDump(true)} title="Brain Dump">
         +
       </button>
 
-      {/* Brain Dump Modal */}
       {showDump && (
         <DumpModal
           onClose={() => setShowDump(false)}
@@ -267,15 +305,14 @@ export default function App() {
         />
       )}
 
-      {/* Focus Timer */}
       {showFocus && (
         <FocusTimer
           onClose={() => { setShowFocus(false); setFocusInitialTask(null); }}
           initialTask={focusInitialTask}
+          userId={user.id}
         />
       )}
 
-      {/* Celebrations */}
       {celebration && <Celebration type={celebration.type} />}
     </>
   );

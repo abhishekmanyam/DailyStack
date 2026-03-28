@@ -1,4 +1,5 @@
 // Client-side fetch wrappers for AI API routes — with tracing
+import supabase from '../lib/supabase.js';
 
 let _callId = 0;
 function traceLog(endpoint, phase, data = {}) {
@@ -12,10 +13,23 @@ function traceLog(endpoint, phase, data = {}) {
   return id;
 }
 
+async function getAuthHeaders() {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = { 'Content-Type': 'application/json' };
+  if (session?.access_token) {
+    headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+  return headers;
+}
+
 async function tracedFetch(endpoint, options, label) {
   const t0 = performance.now();
   const id = traceLog(label, 'START', { _t0: t0 });
   try {
+    // Inject auth headers
+    const authHeaders = await getAuthHeaders();
+    options.headers = { ...authHeaders, ...(options.headers || {}) };
+
     const res = await fetch(endpoint, options);
     const json = await res.json();
     if (!res.ok || json.error) {
@@ -33,7 +47,6 @@ async function tracedFetch(endpoint, options, label) {
 export async function clarify(dump) {
   return tracedFetch('/api/ai/clarify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dump }),
   }, 'clarify');
 }
@@ -41,7 +54,6 @@ export async function clarify(dump) {
 export async function expand(dump, answers = null, priorityOverride = null) {
   return tracedFetch('/api/ai/expand', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dump, answers, priorityOverride }),
   }, 'expand');
 }
@@ -49,7 +61,6 @@ export async function expand(dump, answers = null, priorityOverride = null) {
 export async function schedule(tasks, existingTasks = []) {
   return tracedFetch('/api/ai/schedule', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tasks, existingTasks }),
   }, 'schedule');
 }
@@ -57,7 +68,6 @@ export async function schedule(tasks, existingTasks = []) {
 export async function reflect(completedTasks, skippedTasks) {
   return tracedFetch('/api/ai/reflect', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ completedTasks, skippedTasks }),
   }, 'reflect');
 }
@@ -69,11 +79,11 @@ export async function getMemory() {
 export async function updateMemory(data) {
   return tracedFetch('/api/memory', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }, 'updateMemory');
 }
 
 export async function getMantra() {
-  return tracedFetch('/api/ai/mantra', {}, 'getMantra');
+  const headers = await getAuthHeaders();
+  return tracedFetch('/api/ai/mantra', { headers }, 'getMantra');
 }

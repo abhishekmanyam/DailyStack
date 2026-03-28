@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import useAIPipeline from '../hooks/useAIPipeline.js';
+import supabase from '../lib/supabase.js';
 
-const THOUGHTS_KEY = 'taskflow_thought_stream';
 const PRIORITIES = [
   { id: 'fire', label: 'Fire', color: 'var(--priority-fire)' },
   { id: 'urgent', label: 'Urgent', color: 'var(--priority-urgent)' },
@@ -9,20 +9,36 @@ const PRIORITIES = [
   { id: 'soon', label: 'Soon', color: 'var(--priority-soon)' },
 ];
 
-function loadThoughts() {
-  try {
-    const raw = localStorage.getItem(THOUGHTS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
+async function loadThoughts(userId) {
+  const { data, error } = await supabase
+    .from('thoughts')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) {
+    console.error('loadThoughts error:', error);
     return [];
   }
+  return (data || []).map(row => ({
+    id: row.id,
+    text: row.text,
+    timestamp: row.created_at,
+    taskCount: row.task_count,
+    tags: row.tags || [],
+    priority: row.priority,
+  }));
 }
 
-function saveThought(thought) {
-  const thoughts = loadThoughts();
-  thoughts.unshift(thought);
-  localStorage.setItem(THOUGHTS_KEY, JSON.stringify(thoughts.slice(0, 50)));
-  return thoughts;
+async function saveThought(thought, userId) {
+  const { error } = await supabase.from('thoughts').insert({
+    user_id: userId,
+    text: thought.text,
+    task_count: thought.taskCount || 0,
+    tags: thought.tags || [],
+    priority: thought.priority || null,
+  });
+  if (error) console.error('saveThought error:', error);
 }
 
 function formatTimestamp(iso) {
@@ -38,11 +54,24 @@ function formatTimestamp(iso) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
 }
 
-export default function QuickCaptureView({ existingTasks, onTasksCreated }) {
-  const [thoughts, setThoughts] = useState(() => loadThoughts());
+export default function QuickCaptureView({ existingTasks, onTasksCreated, userId }) {
+  const [thoughts, setThoughts] = useState([]);
   const [showPriorityPicker, setShowPriorityPicker] = useState(false);
   const [coords, setCoords] = useState(null);
   const [focused, setFocused] = useState(false);
+  const [sessionCount, setSessionCount] = useState(0);
+
+  useEffect(() => {
+    if (userId) {
+      loadThoughts(userId).then(setThoughts);
+      // Get focus session count
+      supabase
+        .from('focus_sessions')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .then(({ count }) => setSessionCount(count || 0));
+    }
+  }, [userId]);
 
   useEffect(() => {
     if (navigator.geolocation) {
@@ -53,17 +82,16 @@ export default function QuickCaptureView({ existingTasks, onTasksCreated }) {
     }
   }, []);
 
-  const handleTasksCreated = (newTasks) => {
+  const handleTasksCreated = async (newTasks) => {
     const thought = {
-      id: crypto.randomUUID(),
       text: pipeline.dump,
-      timestamp: new Date().toISOString(),
       taskCount: newTasks.length,
       tags: newTasks.flatMap(t => t.tags || []).filter((v, i, a) => a.indexOf(v) === i),
       priority: pipeline.priorityOverride,
-      processed: true,
     };
-    setThoughts(saveThought(thought));
+    await saveThought(thought, userId);
+    const updated = await loadThoughts(userId);
+    setThoughts(updated);
     onTasksCreated(newTasks);
     pipeline.reset();
   };
@@ -82,8 +110,6 @@ export default function QuickCaptureView({ existingTasks, onTasksCreated }) {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [pipeline.dump]);
-
-  const sessions = JSON.parse(localStorage.getItem('taskflow_focus_sessions') || '[]');
 
   return (
     <div className="capture-page">
@@ -266,7 +292,7 @@ export default function QuickCaptureView({ existingTasks, onTasksCreated }) {
           </div>
           <div className="capture-footer-stat">
             <span className="capture-footer-label">Focus Sessions</span>
-            <span className="capture-footer-value">{sessions.length}</span>
+            <span className="capture-footer-value">{sessionCount}</span>
           </div>
         </div>
         <span className="capture-footer-version">DAILYSTACK V.1.0</span>

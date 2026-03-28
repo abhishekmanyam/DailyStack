@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { loadHabits, addHabit, deleteHabit, toggleHabitCompletion } from '../store/habit-store.js';
 
 const CheckIcon = () => (
@@ -29,30 +29,37 @@ function getWeekDates() {
   return days;
 }
 
-export default function HabitsView() {
-  const [habits, setHabits] = useState(() => loadHabits());
+export default function HabitsView({ userId }) {
+  const [habits, setHabits] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
 
   const weekDays = getWeekDates();
-  const today = new Date().toISOString().split('T')[0];
 
-  const handleToggle = (habitId, date) => {
-    const updated = toggleHabitCompletion(habitId, date);
-    setHabits([...updated]);
+  useEffect(() => {
+    loadHabits(userId).then(h => {
+      setHabits(h);
+      setLoading(false);
+    });
+  }, [userId]);
+
+  const handleToggle = async (habitId, date) => {
+    const updated = await toggleHabitCompletion(habitId, date, userId);
+    setHabits(updated);
   };
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (!newTitle.trim()) return;
-    const updated = addHabit(newTitle.trim());
-    setHabits([...updated]);
+    const updated = await addHabit(newTitle.trim(), userId);
+    setHabits(updated);
     setNewTitle('');
     setShowAdd(false);
   };
 
-  const handleDelete = (habitId) => {
-    const updated = deleteHabit(habitId);
-    setHabits([...updated]);
+  const handleDelete = async (habitId) => {
+    const updated = await deleteHabit(habitId, userId);
+    setHabits(updated);
   };
 
   // Calculate total completion for this week
@@ -61,6 +68,14 @@ export default function HabitsView() {
     return sum + weekDays.filter(d => !d.isFuture && h.completions.includes(d.date)).length;
   }, 0);
   const completionPct = totalChecks > 0 ? Math.round((doneChecks / totalChecks) * 100) : 0;
+
+  if (loading) {
+    return (
+      <div className="habits-view">
+        <div className="loading-screen"><div className="loading-spinner" /></div>
+      </div>
+    );
+  }
 
   return (
     <div className="habits-view">
@@ -149,7 +164,7 @@ export default function HabitsView() {
                 );
               })}
               <div className="habits-grid-streak-col">
-                <div className="habit-streak-value">🔥 {habit.streak}</div>
+                <div className="habit-streak-value">{habit.streak}</div>
                 <div className="habit-streak-best">BEST {habit.longestStreak}</div>
               </div>
             </div>

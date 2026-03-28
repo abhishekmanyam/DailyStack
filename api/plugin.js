@@ -1,10 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
-import fs from 'fs/promises';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { createClient } from '@supabase/supabase-js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const USER_DIR = path.join(__dirname, '..', 'user');
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY;
 
 // Simple tracing utility
 let _traceId = 0;
@@ -25,8 +23,8 @@ function trace(endpoint, phase, data = {}) {
     console.log(`${prefix} ◀ END (${elapsed})`);
   } else if (phase === 'ERROR') {
     console.error(`${prefix} ✗ ERROR:`, data.error?.message || data.error);
-  } else if (phase === 'FILE_WRITE') {
-    console.log(`${prefix} 📝 Writing file: ${data.file}`);
+  } else if (phase === 'DB_WRITE') {
+    console.log(`${prefix} 📝 DB write: ${data.table}`);
   }
   return id;
 }
@@ -39,40 +37,87 @@ function getClient() {
   return _client;
 }
 
-// Read all memory files and build context preamble
-async function getMemoryPreamble() {
-  const files = ['facts.md', 'patterns.md', 'metrics.md', 'preferences.md'];
-  const contents = {};
-  for (const file of files) {
-    try {
-      contents[file] = await fs.readFile(path.join(USER_DIR, file), 'utf-8');
-    } catch {
-      contents[file] = '(empty)';
-    }
+// Create a Supabase client with the user's auth token for RLS
+function getSupabase(accessToken) {
+  if (accessToken) {
+    return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    });
   }
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+}
 
-  const filteredPatterns = contents['patterns.md']
+// Extract auth token from request
+function getToken(req) {
+  const auth = req.headers.authorization;
+  if (auth?.startsWith('Bearer ')) return auth.slice(7);
+  return null;
+}
+
+// Build memory preamble from Supabase user_profiles and user_memory
+async function getMemoryPreamble(token) {
+  const sb = getSupabase(token);
+
+  // Get user
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return '(no user context)\n---\n';
+
+  // Get profile
+  const { data: profile } = await sb.from('user_profiles')
+    .select('*')
+    .eq('id', user.id)
+    .single();
+
+  // Get memory sections
+  const { data: memoryRows } = await sb.from('user_memory')
+    .select('*')
+    .eq('user_id', user.id);
+
+  const patterns = memoryRows?.find(m => m.section === 'patterns')?.content || '(no patterns yet)';
+  const metrics = memoryRows?.find(m => m.section === 'metrics')?.content || '(no metrics yet)';
+
+  // Build facts from profile
+  const facts = profile ? `# User Facts
+- Name: ${profile.name || 'Unknown'}
+- Timezone: ${profile.timezone || 'UTC'}
+- Work hours: ${profile.work_hours_start || '09:00'}-${profile.work_hours_end || '18:00'}, ${(profile.work_days || ['Mon','Tue','Wed','Thu','Fri']).join(', ')}
+- Does NOT work on: ${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].filter(d => !(profile.work_days || []).includes(d)).join(', ') || 'none'}` : '(no profile)';
+
+  // Build preferences from profile
+  const prefs = profile ? `# User Preferences
+## Scheduling Preferences
+- Max tasks per day: ${profile.max_tasks_per_day || 6}
+- Never schedule anything before ${profile.schedule_earliest || '09:00'} or after ${profile.schedule_latest || '19:00'}
+
+## Dump Preferences
+- Clarification style: ${profile.clarification_style || 'short'}
+- Task title style: ${profile.task_title_style || 'direct'}
+
+## Communication Style
+- AI verbosity: ${profile.ai_verbosity || 'concise'}` : '(no preferences)';
+
+  const filteredPatterns = patterns
     .split('\n')
     .filter(line => !line.includes('[LOW CONFIDENCE]'))
     .join('\n');
 
   return `## About This User
-${contents['facts.md']}
+${facts}
 
 ## Their Behavioral Patterns
 ${filteredPatterns}
 
 ## Recent Performance
-${contents['metrics.md']}
+${metrics}
 
 ## Their Preferences
-${contents['preferences.md']}
+${prefs}
 
 ---
 `;
 }
 
-// Call Claude via the Anthropic SDK — uses ANTHROPIC_API_KEY from env
+// Call Claude via the Anthropic SDK
 async function callClaude(systemPrompt, userMessage, traceCtx = {}) {
   trace(traceCtx._endpoint || 'claude', 'CLAUDE_CALL', traceCtx);
   const t0 = performance.now();
@@ -95,7 +140,6 @@ async function callClaude(systemPrompt, userMessage, traceCtx = {}) {
     throw new Error('Empty response from Claude');
   }
 
-  // Extract JSON from markdown code blocks if present
   const jsonMatch = resultText.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (jsonMatch) {
     const parsed = JSON.parse(jsonMatch[1].trim());
@@ -103,7 +147,6 @@ async function callClaude(systemPrompt, userMessage, traceCtx = {}) {
     return parsed;
   }
 
-  // Fallback: find raw JSON object
   const rawJson = resultText.match(/(\{[\s\S]*\})/);
   if (rawJson) {
     const parsed = JSON.parse(rawJson[1].trim());
@@ -115,7 +158,6 @@ async function callClaude(systemPrompt, userMessage, traceCtx = {}) {
   throw new Error('Could not parse JSON from response');
 }
 
-// Parse JSON body from request
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -128,7 +170,6 @@ function parseBody(req) {
   });
 }
 
-// Send JSON response
 function sendJson(res, data, status = 200) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -146,7 +187,8 @@ export function createApiPlugin() {
         traceCtx._traceId = trace('/api/ai/clarify', 'START', { ...traceCtx, input: { dump: '(brain dump)' } });
         try {
           const { dump } = await parseBody(req);
-          const memory = await getMemoryPreamble();
+          const token = getToken(req);
+          const memory = await getMemoryPreamble(token);
           const systemPrompt = `${memory}
 You are the "Clarifier" in a smart task system for users who struggle with executive dysfunction.
 The user provides a chaotic brain dump of thoughts, worries, and tasks.
@@ -182,7 +224,8 @@ If truly no questions needed: {"questions": []}`;
         traceCtx._traceId = trace('/api/ai/expand', 'START', { ...traceCtx, input: { dump: '(brain dump)' } });
         try {
           const { dump, answers, priorityOverride = null } = await parseBody(req);
-          const memory = await getMemoryPreamble();
+          const token = getToken(req);
+          const memory = await getMemoryPreamble(token);
           const priorityInstruction = priorityOverride
             ? `The user has manually set priority to "${priorityOverride}" — use this for ALL tasks.`
             : `Assign priority to each parent task using exactly one of these four values:
@@ -228,7 +271,8 @@ Return ONLY a JSON object:
         traceCtx._traceId = trace('/api/ai/schedule', 'START', { ...traceCtx, input: { taskCount: '(parsing...)' } });
         try {
           const { tasks, existingTasks = [] } = await parseBody(req);
-          const memory = await getMemoryPreamble();
+          const token = getToken(req);
+          const memory = await getMemoryPreamble(token);
           const systemPrompt = `${memory}
 You are the "Scheduler". Assign dates to individual subtasks — NOT parent tasks.
 Current date: ${new Date().toISOString().split('T')[0]} (${new Date().toLocaleDateString('en-US', { weekday: 'long' })}).
@@ -271,8 +315,9 @@ For tasks with NO subtasks, omit subtaskId: {"scheduledTasks": [{"taskId": "..."
         traceCtx._traceId = trace('/api/ai/reflect', 'START', { ...traceCtx, input: { type: 'reflect' } });
         try {
           const { completedTasks, skippedTasks } = await parseBody(req);
+          const token = getToken(req);
           console.log(`[TRACE] Reflect input: ${completedTasks?.length || 0} completed, ${skippedTasks?.length || 0} skipped`);
-          const memory = await getMemoryPreamble();
+          const memory = await getMemoryPreamble(token);
           const systemPrompt = `${memory}
 You are the "Reflector" — a silent agent that maintains the user's behavioral model.
 
@@ -280,38 +325,49 @@ Update metrics objectively. Propose pattern updates with confidence levels (LOW/
 Never overwrite explicit user facts. Be conservative.
 
 Return ONLY a JSON object:
-{"metricsUpdate": "...full metrics.md content...", "patternUpdates": [{"pattern": "...", "action": "...", "reason": "..."}]}`;
+{"metricsUpdate": "...full metrics content...", "patternUpdates": [{"pattern": "...", "action": "...", "confidence": "MEDIUM", "reason": "..."}]}`;
 
           const userMsg = `Completed tasks:\n${JSON.stringify(completedTasks, null, 2)}\n\nSkipped/rescheduled tasks:\n${JSON.stringify(skippedTasks, null, 2)}`;
           const result = await callClaude(systemPrompt, userMsg, traceCtx);
 
-          if (result.metricsUpdate) {
-            trace('/api/ai/reflect', 'FILE_WRITE', { ...traceCtx, file: 'metrics.md' });
-            await fs.writeFile(path.join(USER_DIR, 'metrics.md'), result.metricsUpdate, 'utf-8');
-            console.log(`[TRACE] metrics.md updated:\n${result.metricsUpdate}`);
-          } else {
-            console.warn(`[TRACE] ⚠ Reflect returned NO metricsUpdate — metrics.md unchanged`);
+          const sb = getSupabase(token);
+          const { data: { user } } = await sb.auth.getUser();
+
+          if (user && result.metricsUpdate) {
+            await sb.from('user_memory').upsert({
+              user_id: user.id,
+              section: 'metrics',
+              content: result.metricsUpdate,
+              updated_at: new Date().toISOString(),
+            }, { onConflict: 'user_id,section' });
+            trace('/api/ai/reflect', 'DB_WRITE', { ...traceCtx, table: 'user_memory(metrics)' });
           }
 
-          if (result.patternUpdates?.length) {
+          if (user && result.patternUpdates?.length) {
             console.log(`[TRACE] Pattern updates: ${JSON.stringify(result.patternUpdates)}`);
-            try {
-              let patterns = await fs.readFile(path.join(USER_DIR, 'patterns.md'), 'utf-8');
-              for (const pu of result.patternUpdates) {
-                const entry = `- ${pu.pattern} [${(pu.action || 'ADD').toUpperCase()}] [${(pu.confidence || 'LOW').toUpperCase()} CONFIDENCE]`;
-                if (pu.action === 'remove') {
-                  patterns = patterns.split('\n').filter(l => !l.includes(pu.pattern)).join('\n');
-                } else if (!patterns.includes(pu.pattern)) {
-                  // Append to the end
-                  patterns = patterns.trimEnd() + '\n' + entry + '\n';
-                }
+            const { data: existing } = await sb.from('user_memory')
+              .select('content')
+              .eq('user_id', user.id)
+              .eq('section', 'patterns')
+              .single();
+
+            let patterns = existing?.content || '# Behavioral Patterns\n';
+            for (const pu of result.patternUpdates) {
+              const entry = `- ${pu.pattern} [${(pu.action || 'ADD').toUpperCase()}] [${(pu.confidence || 'LOW').toUpperCase()} CONFIDENCE]`;
+              if (pu.action === 'remove') {
+                patterns = patterns.split('\n').filter(l => !l.includes(pu.pattern)).join('\n');
+              } else if (!patterns.includes(pu.pattern)) {
+                patterns = patterns.trimEnd() + '\n' + entry + '\n';
               }
-              await fs.writeFile(path.join(USER_DIR, 'patterns.md'), patterns, 'utf-8');
-              trace('/api/ai/reflect', 'FILE_WRITE', { ...traceCtx, file: 'patterns.md' });
-              console.log(`[TRACE] patterns.md updated with ${result.patternUpdates.length} changes`);
-            } catch (patErr) {
-              console.error('[TRACE] Failed to update patterns.md:', patErr);
             }
+
+            await sb.from('user_memory').upsert({
+              user_id: user.id,
+              section: 'patterns',
+              content: patterns,
+              updated_at: new Date().toISOString(),
+            }, { onConflict: 'user_id,section' });
+            trace('/api/ai/reflect', 'DB_WRITE', { ...traceCtx, table: 'user_memory(patterns)' });
           }
 
           trace('/api/ai/reflect', 'END', traceCtx);
@@ -322,14 +378,14 @@ Return ONLY a JSON object:
         }
       });
 
-      // Memory CRUD
-      // Mantra endpoint — daily focus mantra
+      // Mantra endpoint
       server.middlewares.use('/api/ai/mantra', async (req, res) => {
         if (req.method !== 'GET') return sendJson(res, { error: 'GET only' }, 405);
         const traceCtx = { _traceId: ++_traceId };
         trace('/api/ai/mantra', 'START', { ...traceCtx, input: {} });
         try {
-          const memory = await getMemoryPreamble();
+          const token = getToken(req);
+          const memory = await getMemoryPreamble(token);
           const systemPrompt = `${memory}
 Generate a single short, personalized focus mantra for this person today.
 1-2 sentences max. Grounded, not fluffy. Should feel like advice from a wise senior colleague who understands procrastination and ADHD.
@@ -353,27 +409,45 @@ Return ONLY: {"mantra": "..."}`;
         }
       });
 
+      // Memory CRUD
       server.middlewares.use('/api/memory', async (req, res) => {
+        const token = getToken(req);
+        const sb = getSupabase(token);
+        const { data: { user } } = await sb.auth.getUser();
+        if (!user) return sendJson(res, { error: 'Unauthorized' }, 401);
+
         if (req.method === 'GET') {
           try {
-            const files = ['facts.md', 'patterns.md', 'metrics.md', 'preferences.md'];
-            const memory = {};
-            for (const file of files) {
-              try {
-                memory[file.replace('.md', '')] = await fs.readFile(path.join(USER_DIR, file), 'utf-8');
-              } catch {
-                memory[file.replace('.md', '')] = '';
-              }
-            }
-            sendJson(res, memory);
+            const { data: profile } = await sb.from('user_profiles')
+              .select('*').eq('id', user.id).single();
+            const { data: memoryRows } = await sb.from('user_memory')
+              .select('*').eq('user_id', user.id);
+
+            const patterns = memoryRows?.find(m => m.section === 'patterns')?.content || '';
+            const metrics = memoryRows?.find(m => m.section === 'metrics')?.content || '';
+
+            // Build facts/preferences from profile for backward compat
+            const facts = profile ? `# User Facts\n- Name: ${profile.name}\n- Timezone: ${profile.timezone}\n- Work hours: ${profile.work_hours_start}-${profile.work_hours_end}, ${profile.work_days?.join(', ')}` : '';
+            const preferences = profile ? `# User Preferences\n- Max tasks per day: ${profile.max_tasks_per_day}\n- Schedule window: ${profile.schedule_earliest}-${profile.schedule_latest}\n- Clarification: ${profile.clarification_style}\n- Task titles: ${profile.task_title_style}\n- AI tone: ${profile.ai_verbosity}` : '';
+
+            sendJson(res, { facts, patterns, metrics, preferences });
           } catch (err) {
             sendJson(res, { error: err.message }, 500);
           }
         } else if (req.method === 'PUT') {
           try {
             const body = await parseBody(req);
-            for (const [key, content] of Object.entries(body)) {
-              await fs.writeFile(path.join(USER_DIR, `${key}.md`), content, 'utf-8');
+            if (body.patterns !== undefined) {
+              await sb.from('user_memory').upsert({
+                user_id: user.id, section: 'patterns', content: body.patterns,
+                updated_at: new Date().toISOString(),
+              }, { onConflict: 'user_id,section' });
+            }
+            if (body.metrics !== undefined) {
+              await sb.from('user_memory').upsert({
+                user_id: user.id, section: 'metrics', content: body.metrics,
+                updated_at: new Date().toISOString(),
+              }, { onConflict: 'user_id,section' });
             }
             sendJson(res, { ok: true });
           } catch (err) {

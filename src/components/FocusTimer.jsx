@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getMantra } from '../ai/engine.js';
+import supabase from '../lib/supabase.js';
 
 const PRESETS = [
   { label: '15m', seconds: 15 * 60 },
@@ -14,26 +15,34 @@ const ENERGY_LEVELS = [
   { key: 'high', label: 'High', suggestedSeconds: 45 * 60 },
 ];
 
-const SESSIONS_KEY = 'taskflow_focus_sessions';
-
-function loadSessionLog() {
-  try {
-    return JSON.parse(localStorage.getItem(SESSIONS_KEY) || '[]');
-  } catch { return []; }
+async function loadTodaySessions(userId) {
+  const today = new Date().toISOString().split('T')[0];
+  const { data, error } = await supabase
+    .from('focus_sessions')
+    .select('*')
+    .eq('user_id', userId)
+    .gte('completed_at', today + 'T00:00:00')
+    .order('completed_at', { ascending: true });
+  if (error) {
+    console.error('loadTodaySessions error:', error);
+    return [];
+  }
+  return (data || []).map(row => ({
+    duration: row.duration,
+    completedAt: row.completed_at,
+  }));
 }
 
-function saveSession(durationMinutes) {
-  const log = loadSessionLog();
-  log.push({
-    date: new Date().toISOString().split('T')[0],
+async function saveSession(durationMinutes, taskTitle, userId) {
+  const { error } = await supabase.from('focus_sessions').insert({
+    user_id: userId,
     duration: durationMinutes,
-    completedAt: new Date().toISOString(),
+    task_title: taskTitle || null,
   });
-  localStorage.setItem(SESSIONS_KEY, JSON.stringify(log));
-  return log;
+  if (error) console.error('saveSession error:', error);
 }
 
-export default function FocusTimer({ onClose, initialTask }) {
+export default function FocusTimer({ onClose, initialTask, userId }) {
   const initDuration = initialTask?.durationSeconds || 25 * 60;
   const [duration, setDuration] = useState(initDuration);
   const [remaining, setRemaining] = useState(initDuration);
@@ -41,11 +50,18 @@ export default function FocusTimer({ onClose, initialTask }) {
   const [sessions, setSessions] = useState(0);
   const [energy, setEnergy] = useState('medium');
   const [mantra, setMantra] = useState('');
-  const [sessionLog, setSessionLog] = useState(() => {
-    const today = new Date().toISOString().split('T')[0];
-    return loadSessionLog().filter(s => s.date === today);
-  });
+  const [sessionLog, setSessionLog] = useState([]);
   const intervalRef = useRef(null);
+
+  // Load today's sessions from Supabase
+  useEffect(() => {
+    if (userId) {
+      loadTodaySessions(userId).then(s => {
+        setSessionLog(s);
+        setSessions(s.length);
+      });
+    }
+  }, [userId]);
 
   // Fetch daily mantra
   useEffect(() => {
@@ -71,11 +87,11 @@ export default function FocusTimer({ onClose, initialTask }) {
             clearInterval(intervalRef.current);
             setRunning(false);
             setSessions(s => s + 1);
-            // Log session
+            // Log session to Supabase
             const durationMin = Math.round(duration / 60);
-            const updated = saveSession(durationMin);
-            const today = new Date().toISOString().split('T')[0];
-            setSessionLog(updated.filter(s => s.date === today));
+            saveSession(durationMin, initialTask?.taskTitle, userId).then(() => {
+              loadTodaySessions(userId).then(setSessionLog);
+            });
             return 0;
           }
           return prev - 1;
@@ -83,7 +99,7 @@ export default function FocusTimer({ onClose, initialTask }) {
       }, 1000);
     }
     return () => clearInterval(intervalRef.current);
-  }, [running, remaining, duration]);
+  }, [running, remaining, duration, userId, initialTask]);
 
   const minutes = Math.floor(remaining / 60);
   const seconds = remaining % 60;

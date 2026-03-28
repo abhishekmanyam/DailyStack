@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getMemory, updateMemory } from '../ai/engine.js';
+import supabase from '../lib/supabase.js';
 
 const PREF_TABS = [
   { id: 'general', label: 'General Account', icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> },
@@ -17,12 +18,13 @@ function parseMemorySection(text) {
     .filter(l => l.length > 0 && !l.startsWith('#'));
 }
 
-export default function MemoryPanel({ allTasks = [], streak = {} }) {
+export default function MemoryPanel({ allTasks = [], streak = {}, profile, onSignOut }) {
   const [memory, setMemory] = useState({});
   const [editing, setEditing] = useState({});
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState('general');
   const [editMode, setEditMode] = useState(false);
+  const [focusStats, setFocusStats] = useState({ hours: 0, count: 0 });
 
   useEffect(() => {
     getMemory().then(data => {
@@ -30,6 +32,21 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
       setEditing(data);
     }).catch(() => {});
   }, []);
+
+  // Load focus session stats from Supabase
+  useEffect(() => {
+    if (profile?.id) {
+      supabase
+        .from('focus_sessions')
+        .select('duration')
+        .eq('user_id', profile.id)
+        .then(({ data }) => {
+          const sessions = data || [];
+          const totalMin = sessions.reduce((s, x) => s + (x.duration || 0), 0);
+          setFocusStats({ hours: Math.round(totalMin / 60), count: sessions.length });
+        });
+    }
+  }, [profile?.id]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -54,22 +71,17 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
     return sum + (t.status === 'done' ? 1 : 0);
   }, 0);
 
-  const sessions = JSON.parse(localStorage.getItem('taskflow_focus_sessions') || '[]');
-  const totalFocusMin = sessions.reduce((s, x) => s + (x.duration || 0), 0);
-  const focusHours = (totalFocusMin / 60).toFixed(0);
-
   const stats = [
     {
       icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>,
-      value: focusHours,
+      value: focusStats.hours,
       unit: 'hrs',
       label: 'TOTAL FOCUS TIME',
-      sub: '+12% FROM LAST WEEK',
       wide: true,
     },
     {
       icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>,
-      value: sessions.length,
+      value: focusStats.count,
       label: 'SESSIONS COMPLETED',
     },
     {
@@ -87,28 +99,30 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
     { key: 'preferences', title: 'Preferences', icon: '⚙️', color: 'var(--outline)' },
   ];
 
+  const displayName = profile?.name || 'User';
+  const initial = displayName.charAt(0).toUpperCase();
+
   return (
     <div className="settings-page">
       {/* Header */}
       <div className="settings-top-bar">
         <span className="settings-top-title">Account Settings</span>
+        <button className="btn-sm btn-ghost" onClick={onSignOut} style={{ marginLeft: 'auto', color: 'var(--priority-fire)' }}>
+          Sign Out
+        </button>
       </div>
 
       {/* Profile card */}
       <div className="settings-profile-card">
         <div className="settings-avatar">
-          <span className="settings-avatar-letter">A</span>
+          <span className="settings-avatar-letter">{initial}</span>
         </div>
         <div className="settings-profile-info">
           <div className="settings-profile-name-row">
-            <h2 className="settings-profile-name">User</h2>
+            <h2 className="settings-profile-name">{displayName}</h2>
             <span className="settings-pro-badge">MEMBER</span>
           </div>
-          <div className="settings-profile-subtitle">Deep Work Enthusiast</div>
-        </div>
-        <div className="settings-profile-actions">
-          <button className="btn-sm btn-ghost">Share Profile</button>
-          <button className="btn-sm btn-primary">Edit Profile</button>
+          <div className="settings-profile-subtitle">{profile?.timezone || 'Deep Work Enthusiast'}</div>
         </div>
       </div>
 
@@ -117,7 +131,6 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
         {stats.map((s, i) => (
           <div key={i} className={`settings-stat-card glass ${s.wide ? 'wide' : ''}`}>
             <div className="settings-stat-icon">{s.icon}</div>
-            {s.sub && <div className="settings-stat-sub">{s.sub}</div>}
             <div className="settings-stat-value">
               {s.value}
               {s.unit && <span className="settings-stat-unit">{s.unit}</span>}
@@ -162,6 +175,14 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
               <div className="pref-field">
                 <div className="pref-field-label">Longest Streak</div>
                 <div className="pref-field-value">{streak.longestStreak || 0} days</div>
+              </div>
+              <div className="pref-field">
+                <div className="pref-field-label">Work Hours</div>
+                <div className="pref-field-value">{profile?.work_hours_start || '09:00'} - {profile?.work_hours_end || '18:00'}</div>
+              </div>
+              <div className="pref-field">
+                <div className="pref-field-label">Max Tasks/Day</div>
+                <div className="pref-field-value">{profile?.max_tasks_per_day || 6}</div>
               </div>
             </div>
           )}
@@ -256,19 +277,18 @@ export default function MemoryPanel({ allTasks = [], streak = {} }) {
           {activeTab === 'privacy' && (
             <div>
               <h3 className="pref-content-title">Privacy & Security</h3>
-              <p className="pref-content-desc">All data is stored locally in your browser. Nothing is sent to external servers except AI processing requests.</p>
+              <p className="pref-content-desc">Your data is stored securely in Supabase with row-level security. AI processing uses Claude Haiku 4.5.</p>
               <div className="pref-field">
                 <div className="pref-field-label">Data Storage</div>
-                <div className="pref-field-value">Local (localStorage)</div>
+                <div className="pref-field-value">Supabase (Cloud)</div>
               </div>
               <div className="pref-field">
                 <div className="pref-field-label">AI Processing</div>
                 <div className="pref-field-value">Claude Haiku 4.5</div>
               </div>
-              <div style={{ marginTop: 20 }}>
-                <button className="btn-sm btn-danger" onClick={() => { if (confirm('Clear all data? This cannot be undone.')) { localStorage.clear(); location.reload(); } }}>
-                  Clear All Data
-                </button>
+              <div className="pref-field">
+                <div className="pref-field-label">Authentication</div>
+                <div className="pref-field-value">Supabase Auth + RLS</div>
               </div>
             </div>
           )}

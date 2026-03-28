@@ -1,21 +1,8 @@
-const HABITS_KEY = 'taskflow_habits';
+import supabase from '../lib/supabase.js';
 
-export function loadHabits() {
-  try {
-    const raw = localStorage.getItem(HABITS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveHabits(habits) {
-  localStorage.setItem(HABITS_KEY, JSON.stringify(habits));
-}
-
-function computeStreak(completions) {
-  if (!completions || completions.length === 0) return 0;
-  const sorted = [...completions].sort().reverse();
+function computeStreak(completionDates) {
+  if (!completionDates || completionDates.length === 0) return 0;
+  const sorted = [...completionDates].sort().reverse();
   const today = new Date().toISOString().split('T')[0];
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
 
@@ -27,54 +14,80 @@ function computeStreak(completions) {
       streak++;
       checkDate = new Date(new Date(checkDate + 'T00:00:00').getTime() - 86400000).toISOString().split('T')[0];
     } else if (streak === 0 && date === yesterday) {
-      // Allow starting from yesterday
       streak++;
       checkDate = new Date(new Date(yesterday + 'T00:00:00').getTime() - 86400000).toISOString().split('T')[0];
     } else {
       break;
     }
   }
-
   return streak;
 }
 
-export function toggleHabitCompletion(habitId, date) {
-  const habits = loadHabits();
-  const habit = habits.find(h => h.id === habitId);
-  if (!habit) return habits;
-
-  const idx = habit.completions.indexOf(date);
-  if (idx >= 0) {
-    habit.completions.splice(idx, 1);
-  } else {
-    habit.completions.push(date);
-  }
-
-  habit.streak = computeStreak(habit.completions);
-  if (habit.streak > habit.longestStreak) {
-    habit.longestStreak = habit.streak;
-  }
-
-  saveHabits(habits);
-  return habits;
+// Convert DB rows to app format
+function dbToApp(row) {
+  const completions = (row.habit_completions || []).map(c => c.completed_date);
+  const streak = computeStreak(completions);
+  return {
+    id: row.id,
+    title: row.title,
+    createdAt: row.created_at?.split('T')[0],
+    completions,
+    streak,
+    longestStreak: Math.max(streak, 0),
+  };
 }
 
-export function addHabit(title) {
-  const habits = loadHabits();
-  habits.push({
-    id: crypto.randomUUID(),
+export async function loadHabits(userId) {
+  const { data, error } = await supabase
+    .from('habits')
+    .select('*, habit_completions(*)')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    console.error('loadHabits error:', error);
+    return [];
+  }
+  return (data || []).map(dbToApp);
+}
+
+export async function addHabit(title, userId) {
+  const id = crypto.randomUUID();
+  const { error } = await supabase.from('habits').insert({
+    id,
+    user_id: userId,
     title,
-    createdAt: new Date().toISOString().split('T')[0],
-    completions: [],
-    streak: 0,
-    longestStreak: 0,
   });
-  saveHabits(habits);
-  return habits;
+  if (error) console.error('addHabit error:', error);
+  return loadHabits(userId);
 }
 
-export function deleteHabit(habitId) {
-  const habits = loadHabits().filter(h => h.id !== habitId);
-  saveHabits(habits);
-  return habits;
+export async function deleteHabit(habitId, userId) {
+  const { error } = await supabase.from('habits').delete().eq('id', habitId);
+  if (error) console.error('deleteHabit error:', error);
+  return loadHabits(userId);
+}
+
+export async function toggleHabitCompletion(habitId, date, userId) {
+  // Check if completion exists
+  const { data } = await supabase
+    .from('habit_completions')
+    .select('id')
+    .eq('habit_id', habitId)
+    .eq('completed_date', date)
+    .single();
+
+  if (data) {
+    // Remove completion
+    await supabase.from('habit_completions').delete().eq('id', data.id);
+  } else {
+    // Add completion
+    await supabase.from('habit_completions').insert({
+      habit_id: habitId,
+      user_id: userId,
+      completed_date: date,
+    });
+  }
+
+  return loadHabits(userId);
 }

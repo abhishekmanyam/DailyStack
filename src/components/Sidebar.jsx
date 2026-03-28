@@ -6,6 +6,7 @@ const navItems = [
   { id: 'quick-capture', label: 'Capture', icon: 'capture' },
   { id: 'habits', label: 'Habits', icon: 'habits' },
   { id: 'focus', label: 'Focus', icon: 'focus' },
+  { id: 'villain', label: 'Villain Mode', icon: 'villain' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
@@ -45,6 +46,13 @@ const icons = {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
+    </svg>
+  ),
+  villain: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="9" cy="10" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="1.5" fill="currentColor" stroke="none" />
+      <path d="M12 2a10 10 0 0 0-10 10c0 2.5.9 4.8 2.4 6.5L8 15h8l3.6 3.5A9.96 9.96 0 0 0 22 12 10 10 0 0 0 12 2z" />
     </svg>
   ),
   settings: (

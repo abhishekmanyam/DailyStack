@@ -14,10 +14,14 @@ import QuickCaptureView from './components/QuickCaptureView.jsx';
 import Celebration from './components/Celebration.jsx';
 import AuthPage from './components/AuthPage.jsx';
 import OnboardingFlow from './components/OnboardingFlow.jsx';
+import LandingPage from './components/LandingPage.jsx';
+import VillainSetup from './components/VillainSetup.jsx';
+import useVillain from './hooks/useVillain.js';
 
 export default function App() {
   const auth = useAuth();
   const { user, profile, loading: authLoading } = auth;
+  const [showAuth, setShowAuth] = useState(false);
 
   // Show loading
   if (authLoading) {
@@ -28,9 +32,12 @@ export default function App() {
     );
   }
 
-  // Show auth page
+  // Not logged in: landing or auth
   if (!user) {
-    return <AuthPage onAuth={auth} />;
+    if (showAuth) {
+      return <AuthPage onAuth={auth} onBack={() => setShowAuth(false)} />;
+    }
+    return <LandingPage onGetStarted={() => setShowAuth(true)} />;
   }
 
   // Show onboarding
@@ -52,6 +59,7 @@ function MainApp({ user, profile, onSignOut }) {
   const [celebration, setCelebration] = useState(null);
   const [searchFilter, setSearchFilter] = useState('');
   const streak = useStreak(user.id, tasks);
+  const villain = useVillain(user.id);
 
   // Load tasks from Supabase
   useEffect(() => {
@@ -80,6 +88,9 @@ function MainApp({ user, profile, onSignOut }) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
             updateStreak(user.id);
+            if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
+              villain.adjustBlur(-15);
+            }
           }
           const newTask = {
             ...t,
@@ -115,6 +126,9 @@ function MainApp({ user, profile, onSignOut }) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
             updateStreak(user.id);
+            if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
+              villain.adjustBlur(-5);
+            }
           }
           const allDone = newSubtasks.every(s => s.status === 'done');
           const newTask = {
@@ -164,6 +178,7 @@ function MainApp({ user, profile, onSignOut }) {
 
   const handleSkipTask = useCallback(async (taskId) => {
     const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const skippedTask = tasks.find(t => t.id === taskId);
     setTasks(prev => {
       const updated = prev.map(t => {
         if (t.id === taskId) {
@@ -187,7 +202,16 @@ function MainApp({ user, profile, onSignOut }) {
       triggerReflect(updated);
       return updated;
     });
-  }, [triggerReflect]);
+
+    // Villain Mode: shame notification
+    if (villain.settings?.nemesisEnabled && villain.settings?.nemesisEmail) {
+      villain.sendShame(profile.name, skippedTask?.title);
+    }
+    // Hostage: increase blur
+    if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
+      villain.adjustBlur(+10);
+    }
+  }, [triggerReflect, tasks, villain, profile]);
 
   const todayTasks = getTodayTasks(tasks);
   const today = new Date().toISOString().split('T')[0];
@@ -263,6 +287,7 @@ function MainApp({ user, profile, onSignOut }) {
               onDeleteTask={handleDeleteTask}
               onEditTask={handleEditTask}
               onSkipTask={handleSkipTask}
+              villainSettings={villain.settings}
             />
           )}
           {activeView === 'all-tasks' && (
@@ -285,6 +310,18 @@ function MainApp({ user, profile, onSignOut }) {
           )}
           {activeView === 'habits' && (
             <HabitsView userId={user.id} />
+          )}
+          {activeView === 'villain' && (
+            <VillainSetup
+              userId={user.id}
+              profile={profile}
+              settings={villain.settings}
+              shameLog={villain.shameLog}
+              onUpdate={villain.updateSettings}
+              onUploadHostage={villain.uploadHostage}
+              onRemoveHostage={villain.removeHostage}
+              onTestShame={() => villain.sendShame(profile.name, 'Test Task')}
+            />
           )}
           {activeView === 'settings' && (
             <MemoryPanel allTasks={tasks} streak={streak} profile={profile} onSignOut={onSignOut} />

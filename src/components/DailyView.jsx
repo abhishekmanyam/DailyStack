@@ -1,6 +1,7 @@
 import React from 'react';
 import TaskCard from './TaskCard.jsx';
 import DailyFrogCard from './DailyFrogCard.jsx';
+import HostageCard from './HostageCard.jsx';
 
 const PRIORITY_META = {
   fire: { label: 'FIRE', desc: 'DO IT NOW' },
@@ -9,7 +10,7 @@ const PRIORITY_META = {
   soon: { label: 'SOON', desc: 'NEXT ACTIONS' },
 };
 
-export default function DailyView({ tasks, allTasks, completed, total, streak, onToggleTask, onToggleSubtask, onStartFrogFocus, onDeleteTask, onEditTask, onSkipTask }) {
+export default function DailyView({ tasks, allTasks, completed, total, streak, onToggleTask, onToggleSubtask, onStartFrogFocus, onDeleteTask, onEditTask, onSkipTask, villainSettings }) {
   const frogTask = tasks.find(t => t.priority === 'frog' && t.status !== 'done');
 
   // Left column: fire + urgent tasks
@@ -86,8 +87,11 @@ export default function DailyView({ tasks, allTasks, completed, total, streak, o
             )}
           </div>
 
-          {/* Right column — Frog + Soon */}
+          {/* Right column — Hostage + Frog + Soon */}
           <div className="daily-col-right">
+            {villainSettings?.hostageEnabled && villainSettings?.hostageImagePath && (
+              <HostageCard settings={villainSettings} />
+            )}
             {frogTask && (
               <div className="priority-section">
                 <div className="priority-header">

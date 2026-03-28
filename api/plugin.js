@@ -1,8 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
+import { loadEnv } from 'vite';
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY;
+// loadEnv reads .env files for the server-side plugin context
+const _env = loadEnv('development', process.cwd(), '');
+const SUPABASE_URL = _env.VITE_SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+const SUPABASE_ANON_KEY = _env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
 
 // Simple tracing utility
 let _traceId = 0;
@@ -124,7 +127,7 @@ async function callClaude(systemPrompt, userMessage, traceCtx = {}) {
 
   const response = await getClient().messages.create({
     model: 'claude-haiku-4-5',
-    max_tokens: 2048,
+    max_tokens: 4096,
     system: systemPrompt,
     messages: [{ role: 'user', content: userMessage }],
   });
@@ -285,15 +288,19 @@ CRITICAL: You MUST read and enforce the user's preferences from the memory conte
 Each task has subtasks that are the actual work items. Schedule each subtask individually.
 
 Rules:
-1. NEVER schedule on days the user says they don't work (check "About This User" section above).
-2. NEVER exceed the user's stated max tasks per day. Check "Existing scheduled tasks" to count how many are already on each day.
-3. If today is a non-work day, schedule for the next available work day.
-4. Max 3-4 hours of total subtask work per day.
-5. Subtask prerequisites must be scheduled before dependents.
-6. Buffer before deadlines.
-7. Mix easy and hard subtasks across days.
-8. Spread subtasks of a large task across multiple days — do NOT pile them all on one day.
-9. For urgent/fire tasks, schedule on the earliest available work day.
+1. Check each task's "tags" array to determine if it's a WORK task or a PERSONAL task.
+   - PERSONAL tags: "personal", "home", "chores", "errands", "health", "fitness", "shopping", "family", "cooking", "cleaning"
+   - WORK tags: "work", "admin", "code", "meeting", "backend", "frontend", "design", "marketing", "email" (and anything clearly professional)
+   - If unsure, treat as WORK.
+2. WORK tasks: ONLY schedule on the user's stated work days and within work hours. NEVER on weekends.
+3. PERSONAL tasks: CAN be scheduled on weekends AND on weekday evenings (after work hours). Prefer weekends and evenings to keep work days focused.
+4. NEVER exceed the user's stated max tasks per day. Check "Existing scheduled tasks" to count how many are already on each day.
+5. Max 3-4 hours of total subtask work per day (across both work and personal).
+6. Subtask prerequisites must be scheduled before dependents.
+7. Buffer before deadlines.
+8. Mix easy and hard subtasks across days.
+9. Spread subtasks of a large task across multiple days — do NOT pile them all on one day.
+10. For urgent/fire tasks, schedule on the earliest available day (work day for work tasks, any day for personal).
 
 Return ONLY a JSON object: {"scheduledTasks": [{"taskId": "parent-task-id", "subtaskId": "subtask-id", "scheduledDate": "YYYY-MM-DD"}]}
 For tasks with NO subtasks, omit subtaskId: {"scheduledTasks": [{"taskId": "...", "scheduledDate": "YYYY-MM-DD"}]}`;

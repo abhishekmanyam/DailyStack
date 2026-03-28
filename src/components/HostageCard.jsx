@@ -18,7 +18,7 @@ export default function HostageCard({ settings }) {
 
   if (!settings?.hostageImagePath) return null;
 
-  const blurLevel = settings.hostageBlurLevel ?? 50;
+  const blurLevel = settings.hostageBlurLevel ?? 100;
   const blurPx = (blurLevel / 100) * 30;
   const isLost = blurLevel >= 100;
   const imageUrl = getHostagePublicUrl(settings.hostageImagePath);

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import TaskCard from './TaskCard.jsx';
 import DailyFrogCard from './DailyFrogCard.jsx';
 import HostageCard from './HostageCard.jsx';
+import { getMantra } from '../ai/engine.js';
 
 const PRIORITY_META = {
   fire: { label: 'FIRE', desc: 'DO IT NOW' },
@@ -19,6 +20,38 @@ export default function DailyView({ tasks, allTasks, completed, total, streak, o
 
   // Right column: frog card + soon tasks
   const soonTasks = tasks.filter(t => t.priority === 'soon');
+
+  // Dashboard mantra
+  const [mantra, setMantra] = useState('');
+  const [mantraLoading, setMantraLoading] = useState(false);
+
+  useEffect(() => {
+    const cached = JSON.parse(localStorage.getItem('taskflow_mantra_cache') || 'null');
+    const today = new Date().toISOString().split('T')[0];
+    if (cached?.date === today) {
+      setMantra(cached.mantra);
+      return;
+    }
+    setMantraLoading(true);
+    getMantra().then(r => {
+      if (r.mantra) {
+        setMantra(r.mantra);
+        localStorage.setItem('taskflow_mantra_cache', JSON.stringify({ date: today, mantra: r.mantra }));
+      }
+    }).catch(() => {}).finally(() => setMantraLoading(false));
+  }, []);
+
+  const refreshMantra = () => {
+    setMantraLoading(true);
+    localStorage.removeItem('taskflow_mantra_cache');
+    getMantra().then(r => {
+      if (r.mantra) {
+        setMantra(r.mantra);
+        const today = new Date().toISOString().split('T')[0];
+        localStorage.setItem('taskflow_mantra_cache', JSON.stringify({ date: today, mantra: r.mantra }));
+      }
+    }).catch(() => {}).finally(() => setMantraLoading(false));
+  };
 
   return (
     <div className="daily-view">
@@ -46,6 +79,19 @@ export default function DailyView({ tasks, allTasks, completed, total, streak, o
           </div>
         </div>
       </div>
+
+      {/* Daily Mantra */}
+      {mantra && (
+        <div className="daily-mantra-card glass">
+          <div className="daily-mantra-text">{mantra}</div>
+          <button className="daily-mantra-refresh" onClick={refreshMantra} disabled={mantraLoading} title="New mantra">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={mantraLoading ? 'spinning' : ''}>
+              <polyline points="1 4 1 10 7 10" />
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       {tasks.length === 0 ? (
         <div className="empty-state">

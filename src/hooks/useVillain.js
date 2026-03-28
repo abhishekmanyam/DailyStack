@@ -36,13 +36,13 @@ export default function useVillain(userId) {
     if (path) {
       await upsertVillainSettings(userId, {
         hostageImagePath: path,
-        hostageBlurLevel: 50,
+        hostageBlurLevel: 100,
         hostageEnabled: true,
       });
       setSettings(prev => ({
         ...prev,
         hostageImagePath: path,
-        hostageBlurLevel: 50,
+        hostageBlurLevel: 100,
         hostageEnabled: true,
       }));
     }
@@ -68,7 +68,7 @@ export default function useVillain(userId) {
 
   const adjustBlur = useCallback(async (delta) => {
     if (!settings) return;
-    const current = settings.hostageBlurLevel ?? 50;
+    const current = settings.hostageBlurLevel ?? 100;
     const newLevel = Math.max(0, Math.min(100, current + delta));
 
     await upsertVillainSettings(userId, { hostageBlurLevel: newLevel });

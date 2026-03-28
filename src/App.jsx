@@ -88,9 +88,6 @@ function MainApp({ user, profile, onSignOut }) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
             updateStreak(user.id);
-            if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
-              villain.adjustBlur(-15);
-            }
           }
           const newTask = {
             ...t,
@@ -107,7 +104,7 @@ function MainApp({ user, profile, onSignOut }) {
       }
       return updated;
     });
-  }, [user.id, triggerReflect]);
+  }, [user.id, triggerReflect, villain]);
 
   const handleToggleSubtask = useCallback((taskId, subtaskId) => {
     setTasks(prev => {
@@ -126,9 +123,6 @@ function MainApp({ user, profile, onSignOut }) {
             setCelebration({ type: 'task', taskId });
             setTimeout(() => setCelebration(null), 2000);
             updateStreak(user.id);
-            if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
-              villain.adjustBlur(-5);
-            }
           }
           const allDone = newSubtasks.every(s => s.status === 'done');
           const newTask = {
@@ -150,7 +144,7 @@ function MainApp({ user, profile, onSignOut }) {
       }
       return updated;
     });
-  }, [user.id, triggerReflect]);
+  }, [user.id, triggerReflect, villain]);
 
   const handleNewTasks = useCallback(async (newTasks) => {
     // Save each new task to Supabase
@@ -207,10 +201,6 @@ function MainApp({ user, profile, onSignOut }) {
     if (villain.settings?.nemesisEnabled && villain.settings?.nemesisEmail) {
       villain.sendShame(profile.name, skippedTask?.title);
     }
-    // Hostage: increase blur
-    if (villain.settings?.hostageEnabled && villain.settings?.hostageImagePath) {
-      villain.adjustBlur(+10);
-    }
   }, [triggerReflect, tasks, villain, profile]);
 
   const todayTasks = getTodayTasks(tasks);
@@ -228,6 +218,18 @@ function MainApp({ user, profile, onSignOut }) {
       if (t.status === 'done') completedToday += 1;
     }
   }
+
+  // Sync hostage blur level based on today's completion percentage
+  // Blur goes from 100 (fully blurred) to 0 (fully clear) as tasks are completed
+  useEffect(() => {
+    if (!villain.settings?.hostageEnabled || !villain.settings?.hostageImagePath) return;
+    if (totalToday === 0) return;
+    const completionPct = completedToday / totalToday;
+    const newBlur = Math.round(100 - completionPct * 100);
+    if (newBlur !== villain.settings.hostageBlurLevel) {
+      villain.adjustBlur(newBlur - (villain.settings.hostageBlurLevel ?? 100));
+    }
+  }, [completedToday, totalToday, villain]);
 
   if (tasksLoading) {
     return (
@@ -347,6 +349,10 @@ function MainApp({ user, profile, onSignOut }) {
           onClose={() => { setShowFocus(false); setFocusInitialTask(null); }}
           initialTask={focusInitialTask}
           userId={user.id}
+          villainSettings={villain.settings}
+          onAdjustBlur={villain.adjustBlur}
+          sendShame={villain.sendShame}
+          profileName={profile.name}
         />
       )}
 

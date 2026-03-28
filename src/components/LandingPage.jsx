@@ -70,6 +70,33 @@ const PIPELINE_STEPS = [
   { num: '04', label: 'EXECUTE', title: 'Focus and finish', desc: 'Your daily stack is built. Start with the hardest task first.' },
 ];
 
+const AI_AGENTS = [
+  {
+    name: 'Clarifier',
+    role: 'Understands your intent',
+    desc: 'Analyzes your raw brain dump and asks 1-3 targeted questions to fill in missing context — scope, deadlines, dependencies.',
+    color: 'var(--primary)',
+  },
+  {
+    name: 'Expander',
+    role: 'Breaks down complexity',
+    desc: 'Converts vague thoughts into structured task trees with subtasks, time estimates, priorities, and smart tags.',
+    color: 'var(--priority-urgent)',
+  },
+  {
+    name: 'Scheduler',
+    role: 'Plans your days',
+    desc: 'Assigns tasks to optimal days based on your work hours, energy patterns, deadlines, and existing load.',
+    color: 'var(--priority-frog)',
+  },
+  {
+    name: 'Reflector',
+    role: 'Learns and adapts',
+    desc: 'Silently observes your behavior — what you complete, skip, and struggle with — then updates your profile over time.',
+    color: 'var(--priority-fire)',
+  },
+];
+
 const COMPARISONS = [
   { category: 'AI Tools', them: 'Break tasks down', gap: 'No execution system', us: 'Full pipeline: capture to done' },
   { category: 'Todo Apps', them: 'Organize tasks', gap: 'Require discipline', us: 'Guided daily execution' },
@@ -119,8 +146,9 @@ export default function LandingPage({ onGetStarted }) {
           </div>
           <div className="land-nav-links">
             <a href="#how-it-works">How it works</a>
+            <a href="#agents">AI Agents</a>
+            <a href="#villain">Villain Mode</a>
             <a href="#features">Features</a>
-            <a href="#compare">Compare</a>
           </div>
           <button className="land-nav-cta" onClick={onGetStarted}>Get Started</button>
         </div>
@@ -257,6 +285,108 @@ export default function LandingPage({ onGetStarted }) {
                 <div className="land-compare-col highlight">{row.us}</div>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* AI Agents */}
+      <section className={`land-section land-agents ${vis('agents')}`} id="agents">
+        <div className="land-container">
+          <div className="land-section-label">UNDER THE HOOD</div>
+          <h2 className="land-section-title">4 AI agents. One seamless pipeline.</h2>
+          <p className="land-section-sub">Every brain dump triggers a chain of specialized AI agents — each one focused on a single job. No generic chatbot. No prompt engineering. Just results.</p>
+          <div className="land-agents-grid">
+            {AI_AGENTS.map((agent, i) => (
+              <div key={agent.name} className="land-agent-card glass" style={{ animationDelay: `${i * 100}ms` }}>
+                <div className="land-agent-num" style={{ color: agent.color }}>{String(i + 1).padStart(2, '0')}</div>
+                <div className="land-agent-connector" style={{ background: agent.color }} />
+                <h3 className="land-agent-name">{agent.name}</h3>
+                <div className="land-agent-role">{agent.role}</div>
+                <p className="land-agent-desc">{agent.desc}</p>
+              </div>
+            ))}
+          </div>
+          <div className="land-agents-flow glass">
+            <div className="land-flow-step">
+              <span className="land-flow-label">Your thoughts</span>
+            </div>
+            <svg className="land-flow-arrow" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <div className="land-flow-step">
+              <span className="land-flow-label">Clarifier</span>
+            </div>
+            <svg className="land-flow-arrow" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <div className="land-flow-step">
+              <span className="land-flow-label">Expander</span>
+            </div>
+            <svg className="land-flow-arrow" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <div className="land-flow-step">
+              <span className="land-flow-label">Scheduler</span>
+            </div>
+            <svg className="land-flow-arrow" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="9 18 15 12 9 6"/></svg>
+            <div className="land-flow-step">
+              <span className="land-flow-label">Your daily stack</span>
+            </div>
+          </div>
+          <div className="land-agents-note">
+            <span className="land-agents-note-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
+            The Reflector runs in the background after each session — building a behavioral model that gets smarter over time. No surveys. No manual input.
+          </div>
+        </div>
+      </section>
+
+      {/* Villain Mode */}
+      <section className={`land-section land-villain ${vis('villain')}`} id="villain">
+        <div className="land-container">
+          <div className="land-section-label villain-label">EXPERIMENTAL</div>
+          <h2 className="land-section-title">Villain Mode.</h2>
+          <p className="land-section-sub">For when positive reinforcement isn't enough. Activate psychological warfare against your own procrastination.</p>
+          <div className="land-villain-grid">
+            <div className="land-villain-card glass nemesis">
+              <div className="land-villain-card-icon">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+                  <polyline points="22,6 12,13 2,6"/>
+                </svg>
+              </div>
+              <h3 className="land-villain-card-title">The Nemesis</h3>
+              <p className="land-villain-card-desc">Assign someone — a friend, a rival, your mom. Every time you skip a task, they get an email:</p>
+              <div className="land-villain-quote">"[Your name] gave up again."</div>
+              <p className="land-villain-card-fine">No context. No explanation. Just that.</p>
+            </div>
+            <div className="land-villain-card glass hostage">
+              <div className="land-villain-card-icon">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                  <circle cx="8.5" cy="8.5" r="1.5"/>
+                  <polyline points="21 15 16 10 5 21"/>
+                </svg>
+              </div>
+              <h3 className="land-villain-card-title">The Hostage</h3>
+              <p className="land-villain-card-desc">Upload a photo of something you love. It starts blurred. Complete tasks to reveal it. Skip tasks and it disappears forever.</p>
+              <div className="land-villain-blur-demo">
+                <div className="land-villain-blur-bar">
+                  <div className="land-villain-blur-fill" />
+                </div>
+                <span className="land-villain-blur-label">Your dog is counting on you.</span>
+              </div>
+            </div>
+            <div className="land-villain-card glass focus">
+              <div className="land-villain-card-icon">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10"/>
+                  <polyline points="12 6 12 12 16 14"/>
+                </svg>
+              </div>
+              <h3 className="land-villain-card-title">Villain Focus Mode</h3>
+              <p className="land-villain-card-desc">Start a focus timer with real stakes. Try to quit and face a 3-stage guilt gauntlet. If you still leave — the shame email sends.</p>
+              <div className="land-villain-stages">
+                <span className="land-villain-stage">Stage 1: "Seriously?"</span>
+                <span className="land-villain-stage">Stage 2: "Wow."</span>
+                <span className="land-villain-stage">Stage 3: "Last chance."</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
